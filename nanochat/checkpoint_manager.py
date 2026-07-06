@@ -135,11 +135,13 @@ def find_largest_model(checkpoints_dir):
 
 
 def find_last_step(checkpoint_dir):
-    # Look into checkpoint_dir and find model_<step>.pt with the highest step
+    # Look into checkpoint_dir and find the most recently saved model_<step>.pt.
+    # Latest = newest mtime, which may not be the highest step if multiple runs share the directory.
     checkpoint_files = [f for f in os.listdir(checkpoint_dir) if re.search(r'model_(\d+)\.pt$', f)]
     if not checkpoint_files:
         raise FileNotFoundError(f"No checkpoints found in {checkpoint_dir}")
-    last_step = max(int(f.split("_")[-1].split(".")[0]) for f in checkpoint_files)
+    newest = max(checkpoint_files, key=lambda f: os.path.getmtime(os.path.join(checkpoint_dir, f)))
+    last_step = int(re.search(r'model_(\d+)\.pt$', newest).group(1))
     return last_step
 
 # -----------------------------------------------------------------------------

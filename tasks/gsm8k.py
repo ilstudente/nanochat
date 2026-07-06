@@ -18,6 +18,34 @@ import re
 from tasks.common import Task, load_hub_dataset
 
 
+# Reward shaping for RL (see GSM8K.reward below). Correctness dominates at 1.0;
+# the penalties are capped so that a correct answer always outranks a wrong one.
+# Their main purpose is to give the group-relative advantage a signal even when
+# all samples are wrong, steering away from long and repetitive completions.
+LENGTH_FREE_WORDS = 100      # no length penalty up to this many words
+LENGTH_PENALTY_MAX = 0.2     # penalty saturates here (at 2x LENGTH_FREE_WORDS)
+REPETITION_NGRAM = 4         # n-gram size for repetition detection
+REPETITION_PENALTY_MAX = 0.3 # penalty when the response is maximally repetitive
+
+def shaping_penalty(response):
+    """
+    Penalty in [0, LENGTH_PENALTY_MAX + REPETITION_PENALTY_MAX] that discourages
+    overly long and repetitive responses. Operates on whitespace-split words.
+    """
+    words = response.split()
+    # Length: linear ramp beyond the free budget, saturating at LENGTH_PENALTY_MAX
+    excess = max(0, len(words) - LENGTH_FREE_WORDS)
+    length_penalty = LENGTH_PENALTY_MAX * min(1.0, excess / LENGTH_FREE_WORDS)
+    # Repetition: fraction of duplicated n-grams
+    repetition_penalty = 0.0
+    num_ngrams = len(words) - REPETITION_NGRAM + 1
+    if num_ngrams >= 2:
+        ngrams = [tuple(words[i:i + REPETITION_NGRAM]) for i in range(num_ngrams)]
+        duplicated_frac = 1.0 - len(set(ngrams)) / num_ngrams
+        repetition_penalty = REPETITION_PENALTY_MAX * duplicated_frac
+    return length_penalty + repetition_penalty
+
+
 GSM_RE = re.compile(r"#### (\-?[0-9\.\,]+)")
 def extract_answer(completion):
     """
@@ -108,9 +136,8 @@ class GSM8K(Task):
 
     def reward(self, conversation, assistant_response):
         """
-        Used during RL. To keep things simple, just re-use the evaluation above.
-        Later this could be made more complex (e.g. format matching etc.)
+        Used during RL. Correctness (0 or 1) is the primary reward, shaped by a
+        small penalty for overly long or repetitive responses (see shaping_penalty).
         """
         is_correct = self.evaluate(conversation, assistant_response)
-        is_correct_float = float(is_correct)
-        return is_correct_float
+        return float(is_correct) - shaping_penalty(assistant_response)

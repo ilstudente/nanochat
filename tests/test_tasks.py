@@ -86,3 +86,19 @@ def test_render_mc_letter_binding():
     # the letter must directly follow '=' with no whitespace, so that the
     # prompt token for "A" matches the assistant's bare "A" response token
     assert "=A\n" in query and "=B\n" in query
+
+
+def test_shaping_penalty():
+    from tasks.gsm8k import shaping_penalty, LENGTH_PENALTY_MAX, REPETITION_PENALTY_MAX
+
+    # a short, non-repetitive response incurs no penalty
+    assert shaping_penalty("She earned 0.2 x 50 = $10.\n#### 10") == 0.0
+    # excessive length is penalized, saturating at LENGTH_PENALTY_MAX
+    long_unique = " ".join(f"w{i}" for i in range(500))
+    assert 0.0 < shaping_penalty(" ".join(f"w{i}" for i in range(150))) < LENGTH_PENALTY_MAX
+    assert shaping_penalty(long_unique) == LENGTH_PENALTY_MAX
+    # degenerate repetition is penalized on top of length
+    loop = "on the moon " * 100
+    assert shaping_penalty(loop) > LENGTH_PENALTY_MAX + 0.9 * REPETITION_PENALTY_MAX
+    # penalties never exceed their combined cap, so correct (1.0) always beats wrong (0.0)
+    assert shaping_penalty(loop) <= LENGTH_PENALTY_MAX + REPETITION_PENALTY_MAX
